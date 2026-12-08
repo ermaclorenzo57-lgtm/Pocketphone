@@ -1,0 +1,24 @@
+name: Windows prototype
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Core tests
+        run: dotnet run --project tests/PocketPhone.Tests -c Release
+      - name: Publish Windows x64
+        run: dotnet publish src/PocketPhone/PocketPhone.csproj -c Release -r win-x64 --self-contained true -o dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketPhone-v0.1-win-x64
+          path: dist/
+          if-no-files-found: error
