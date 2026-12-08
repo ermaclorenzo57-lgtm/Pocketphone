@@ -1,5 +1,5 @@
 # Test ledger
-All hardware checks NOT RUN. CI status must be checked separately; no fabricated results.
+Initial owner-reported v0.1.1 tests recorded below; remaining hardware checks NOT RUN. CI status must be checked separately; no fabricated results.
 ## Automated
 `dotnet run --project tests/PocketPhone.Tests -c Release` (validation, device parser and command args)
 `dotnet publish src/PocketPhone/PocketPhone.csproj -c Release -r win-x64 --self-contained true` (Windows runner).
@@ -13,3 +13,10 @@ Record model, OS/XOS, scrcpy version, PC OS and network; do not record pairing c
 - Wi-Fi interruption and manual reconnect; no silent restart. Stop, close controller, verify mirror exits; disconnect and revoke PC on phone.
 - Record CPU/RAM, latency and battery consumption only if measured.
 Phase 1 gate remains open until successful evidence.
+
+## Owner reports (v0.1.1, 2026-12-08)
+Launch and bundled engine detection: screenshot confirmed. Pairing, wireless mirror, remote control and display-off (not locking) reported working by owner. Power-button lock showed black mirror. No measured latency, audio confirmation or one-hour soak evidence.
+## Wired comparison (v0.2) — NOT RUN
+- Direct USB: select one owner-authorized phone; refresh; verify mirror, audio and panel-off; unplug and confirm visible session exits. Test denied approval, unauthorized/offline/multiple phones, and ensure Wi-Fi device is not silently chosen.
+- Tether: enable tethering manually; confirm route estimate indicates USB/RNDIS adapter rather than Wi-Fi; verify reachable authorized private endpoint. If not reachable, report unsupported on tested firmware and use direct USB.
+- Compare all supported transports with Balanced preset and same app, screen state and PC load. Record actual end-to-end input/display latency if measured, dropped frames, PC CPU and RAM, and interruptions. No numerical claims before measurement.

@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -15,7 +18,11 @@ public sealed class MainWindow : Window
 {
     readonly TextBox folder = new(), pairing = new(), endpoint = new(), log = new();
     readonly PasswordBox code = new();
-    readonly ComboBox devices = new(), preset = new();
+    readonly ComboBox devices = new(), preset = new(), transport = new();
+    readonly TextBlock routeStatus = new(){TextWrapping=TextWrapping.Wrap};
+    int Mode => transport.SelectedIndex;
+    bool Usb => Mode == 2;
+    bool Tether => Mode == 1;
     readonly CheckBox off = new(){Content="Turn physical display off (explicit opt-in)"}, audio = new(){Content="Forward audio",IsChecked=true},
         top = new(){Content="Keep mirror always on top",IsChecked=true};
     readonly StackPanel panel = new();
@@ -25,7 +32,7 @@ public sealed class MainWindow : Window
     bool busy;
     public MainWindow()
     {
-        Title="PocketPhone v0.1.1 | Phase 1"; Width=660; Height=760; MinWidth=480; MinHeight=480;
+        Title="PocketPhone v0.2 | Phase 2 development"; Width=660; Height=760; MinWidth=480; MinHeight=480;
         Background=new SolidColorBrush(Color.FromRgb(240,244,249));
         panel.Margin=new Thickness(24); Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         panel.Children.Add(new TextBlock{Text="PocketPhone",FontSize=30,FontWeight=FontWeights.Bold});
@@ -41,10 +48,22 @@ public sealed class MainWindow : Window
             Label("Official scrcpy folder (development fallback)",folder);
             Add("Browse for scrcpy.exe",()=>{var d=new OpenFileDialog{Filter="scrcpy.exe|scrcpy.exe",CheckFileExists=true};if(d.ShowDialog(this)==true)folder.Text=Path.GetDirectoryName(d.FileName)!;return Task.CompletedTask;});
         }
+        Label("Connection mode",transport);
+        foreach(var name in new[]{"Wireless Wi-Fi","USB tethering (experimental LAN)","Direct USB"}) transport.Items.Add(name);
+        transport.SelectedIndex=0;
+        panel.Children.Add(routeStatus);
+        routeStatus.Text="Use the same trusted Wi-Fi network. Android approval is required.";
+        transport.SelectionChanged+=(_,__)=>{
+            devices.Items.Clear();
+            routeStatus.Text=Usb ? "Connect one phone by USB data cable and approve USB debugging on it. No network pairing needed." :
+                Tether ? "Enable USB tethering on your phone. Requires reachable modern wireless debugging over the tether adapter; not guaranteed. Check route before starting." :
+                "Use the same trusted Wi-Fi network. Android approval is required.";
+        };
         Label("Pairing address (IPv4:port from pairing dialog)",pairing); Label("Six-digit pairing code",code); Add("Pair with phone approval",Pair);
         Label("Connection address (IPv4:port from Wireless debugging page)",endpoint); Add("Connect to previously paired phone",Connect);
+        Add("Check network route",()=>{if(Usb)throw new InvalidOperationException("Direct USB does not use a network route."); Write(Route(endpoint.Text.Trim()));return Task.CompletedTask;});
         Add("Show local ADB discovery",async()=>{var r=await Adb(new[]{"mdns","services"}); Write(r.Output);});
-        Label("Authorized wireless device",devices); Add("Refresh connected devices",Refresh);
+        Label("Authorized device (select explicitly)",devices); Add("Refresh connected devices",Refresh);
         Label("Performance preset",preset); foreach(var s in new[]{"Battery saver","Balanced","Performance"})preset.Items.Add(s); preset.SelectedIndex=1;
         panel.Children.Add(top);panel.Children.Add(audio);panel.Children.Add(off);
         Add("Start visible mirror",Start);
@@ -90,6 +109,7 @@ public sealed class MainWindow : Window
     }
     async Task Pair()
     {
+        if(Usb)throw new InvalidOperationException("Direct USB uses the phone’s own USB debugging approval, not a pairing code.");
         string addr=pairing.Text.Trim(), pin=code.Password;code.Clear();
         if(!Commands.Endpoint(addr)||!Commands.PairCode(pin))throw new InvalidOperationException("Enter the private IPv4 pairing address and six-digit code displayed on your phone.");
         var r=await Adb(new[]{"pair",addr},pin);
@@ -97,25 +117,56 @@ public sealed class MainWindow : Window
     }
     async Task Connect()
     {
+        if(Usb)throw new InvalidOperationException("Direct USB: plug in your phone, approve debugging, and refresh.");
         string addr=endpoint.Text.Trim();if(!Commands.Endpoint(addr))throw new InvalidOperationException("Enter the private IPv4 connection address (not the pairing port).");
-        var r=await Adb(new[]{"connect",addr});Write(r.Output);await Refresh();
+        var r=await Adb(new[]{"connect",addr});await Refresh();Write(r.Output+(Tether?"\n"+Route(addr):""));
+    }
+    static string Route(string address)
+    {
+        if(!Commands.Endpoint(address))throw new InvalidOperationException("Enter the connection address shown by Android (not pairing port).");
+        var parts=address.Split(':');
+        using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Dgram,ProtocolType.Udp);
+        socket.Connect(new IPEndPoint(IPAddress.Parse(parts[0]),int.Parse(parts[1])));
+        var local=((IPEndPoint)socket.LocalEndPoint!).Address;
+        var nic=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>
+            n.GetIPProperties().UnicastAddresses.Any(u=>u.Address.Equals(local)));
+        return "Windows route: "+(nic?.Name??"unknown adapter")+" ("+(nic?.Description??"unknown")+
+            "), local IP "+local+". Route estimate only; this does not prove ADB uses USB tethering.";
+    }
+    async Task<string[]> Ready(int mode)
+    {
+        var r=await Adb(new[]{"devices","-l"});
+        if(r.Exit!=0)throw new InvalidOperationException("ADB device listing failed.");
+        if(mode==2)
+        {
+            var d=await Adb(new[]{"-d","get-serialno"});
+            var serial=d.Exit==0?Commands.UsbDevice(r.Output,d.Output.Trim()):null;
+            return serial is null?Array.Empty<string>():new[]{serial};
+        }
+        var ready=Commands.Devices(r.Output);
+        return mode==1?ready.Where(Commands.Endpoint).ToArray():ready;
     }
     async Task Refresh()
     {
         string? previous=devices.SelectedItem as string;
-        var r=await Adb(new[]{"devices","-l"});if(r.Exit!=0)throw new InvalidOperationException("ADB device listing failed.");
-        devices.Items.Clear();foreach(var s in Commands.Devices(r.Output))devices.Items.Add(s);
+        int mode=Mode;
+        var ready=await Ready(mode);
+        if(mode!=Mode)return;
+        devices.Items.Clear();foreach(var s in ready)devices.Items.Add(s);
         if(previous is not null&&devices.Items.Contains(previous))devices.SelectedItem=previous;
-        Write(devices.Items.Count+" authorized wireless device(s). Select your phone explicitly.");
+        Write(ready.Length+" authorized device(s). Select your phone explicitly."+
+            (mode==2&&ready.Length==0?" Connect one USB debugging-approved phone, check the cable/driver and approve the prompt on Android.":""));
     }
-    string Selected()=>devices.SelectedItem as string??throw new InvalidOperationException("Select your own authorized wireless phone.");
+    string Selected()=>devices.SelectedItem as string??throw new InvalidOperationException("Select your own authorized phone.");
     async Task Start()
     {
         if(mirror is not null&&!mirror.HasExited)throw new InvalidOperationException("Stop the current session first.");
-        var selected=Selected();var current=await Adb(new[]{"devices","-l"});
-        if(current.Exit!=0||!Commands.Devices(current.Output).Contains(selected))throw new InvalidOperationException("Phone is not currently authorized and connected.");
-        if(MessageBox.Show(this,"Start a visible session with your own selected phone? "+(off.IsChecked==true?"Its physical display will be turned off. ":"")+"Stop at any time.","Confirm mirroring",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-        var info=Info(Engine("scrcpy.exe"),Commands.Mirror(selected,preset.SelectedIndex,off.IsChecked==true,audio.IsChecked==true,top.IsChecked==true));
+        var selected=Selected();int mode=Mode;
+        if(!(await Ready(mode)).Contains(selected)||mode!=Mode||!Equals(devices.SelectedItem,selected))throw new InvalidOperationException("Phone is not currently authorized and connected in the selected mode.");
+        var route=mode==1?"\n"+Route(selected)+"\nContinue only if the intended adapter is in use.":"";
+        if(mode==2&&!Commands.UsbSerial(selected))throw new InvalidOperationException("USB device selection failed.");
+        if(MessageBox.Show(this,"Start a visible session with your own selected phone? "+(off.IsChecked==true?"Its physical display will be turned off. ":"")+"Stop at any time."+route,"Confirm mirroring",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        var info=Info(Engine("scrcpy.exe"),Commands.Mirror(selected,preset.SelectedIndex,off.IsChecked==true,audio.IsChecked==true,top.IsChecked==true,mode==2));
         info.CreateNoWindow=true;info.RedirectStandardError=true;info.RedirectStandardOutput=true;
         mirror?.Dispose();var p=Process.Start(info)??throw new InvalidOperationException("Cannot start scrcpy.");
         mirror=p;status.Text="Mirror process running — use Stop to end session.";
@@ -138,6 +189,7 @@ public sealed class MainWindow : Window
     async Task Disconnect()
     {
         var s=Selected();if(mirror is not null&&!mirror.HasExited)throw new InvalidOperationException("Stop the mirror first.");
+        if(Usb)throw new InvalidOperationException("Direct USB: stop mirroring and unplug the cable; revoke USB debugging authorization on the phone if desired.");
         var r=await Adb(new[]{"disconnect",s});Write(r.Output);await Refresh();
     }
     async Task CloseAfterStop(){await Stop();if(mirror is null||mirror.HasExited)Close();}

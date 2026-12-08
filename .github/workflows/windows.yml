@@ -39,6 +39,6 @@ jobs:
           Copy-Item THIRD_PARTY.md dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketPhone-v0.1.1-win-x64
+          name: PocketPhone-v0.2-win-x64
           path: dist/
           if-no-files-found: error

@@ -21,9 +21,19 @@ public static class Commands
         .Select(s => s.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         .Where(s => s.Length >= 2 && s[1] == "device" && WirelessSerial(s[0]))
         .Select(s => s[0]).Distinct().ToArray();
-    public static string[] Mirror(string serial, int preset, bool screenOff, bool audio, bool top)
+    // Only accept a USB serial identified by adb's physical-device selector and ready-device list.
+    public static bool UsbSerial(string s) => Regex.IsMatch(s, @"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$") &&
+        !s.StartsWith("emulator-", StringComparison.OrdinalIgnoreCase) &&
+        !WirelessSerial(s) && !s.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+    public static string? UsbDevice(string output, string? detected)
     {
-        if (!WirelessSerial(serial)) throw new ArgumentException("Select an authorized wireless device.");
+        if (detected is null || !UsbSerial(detected)) return null;
+        return output.Split('\n').Select(s => s.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Any(s => s.Length >= 2 && s[0] == detected && s[1] == "device") ? detected : null;
+    }
+    public static string[] Mirror(string serial, int preset, bool screenOff, bool audio, bool top, bool usb = false)
+    {
+        if (!(usb ? UsbSerial(serial) : WirelessSerial(serial))) throw new ArgumentException("Select an authorized device.");
         var profile = preset switch { 0 => new[]{"--max-size=720","--max-fps=24","--video-bit-rate=2M"},
             1 => new[]{"--max-size=1280","--max-fps=30","--video-bit-rate=4M"},
             2 => new[]{"--max-size=1920","--max-fps=60","--video-bit-rate=8M"},
