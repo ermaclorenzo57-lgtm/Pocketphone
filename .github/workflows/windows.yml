@@ -17,8 +17,28 @@ jobs:
         run: dotnet run --project tests/PocketPhone.Tests -c Release
       - name: Publish Windows x64
         run: dotnet publish src/PocketPhone/PocketPhone.csproj -c Release -r win-x64 --self-contained true -o dist
+      - name: Include pinned official Scrcpy engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'scrcpy-win64-v5.0.1.zip'
+          $unpack = Join-Path $env:RUNNER_TEMP 'pocketphone-scrcpy'
+          Invoke-WebRequest -Uri 'https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-win64-v5.0.1.zip' -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5') { throw 'Scrcpy checksum mismatch' }
+          Expand-Archive -Path $zip -DestinationPath $unpack -Force
+          $source = Join-Path $unpack 'scrcpy-win64-v5.0.1'
+          $dest = Join-Path $PWD 'dist/engine/scrcpy'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item (Join-Path $source '*') $dest -Recurse -Force
+          foreach ($name in @('scrcpy.exe','adb.exe','scrcpy-server','LICENSE.txt','SDL3.dll','avcodec-63.dll')) {
+            if (!(Test-Path (Join-Path $dest $name))) { throw "Missing engine file: $name" }
+          }
+          & (Join-Path $dest 'scrcpy.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'Scrcpy version smoke test failed' }
+          Copy-Item THIRD_PARTY.md dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketPhone-v0.1-win-x64
+          name: PocketPhone-v0.1.1-win-x64
           path: dist/
           if-no-files-found: error

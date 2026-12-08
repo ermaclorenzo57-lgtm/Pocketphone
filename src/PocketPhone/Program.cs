@@ -25,12 +25,22 @@ public sealed class MainWindow : Window
     bool busy;
     public MainWindow()
     {
-        Title="PocketPhone | Phase 1"; Width=660; Height=760; MinWidth=480; MinHeight=480;
+        Title="PocketPhone v0.1.1 | Phase 1"; Width=660; Height=760; MinWidth=480; MinHeight=480;
         Background=new SolidColorBrush(Color.FromRgb(240,244,249));
         panel.Margin=new Thickness(24); Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         panel.Children.Add(new TextBlock{Text="PocketPhone",FontSize=30,FontWeight=FontWeights.Bold});
         panel.Children.Add(new TextBlock{Text="Enhanced mode · Trusted local network only. Pair only your own phone. ADB grants broad device access.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,12)});
-        Label("Official scrcpy folder",folder); Add("Browse for scrcpy.exe",()=>{var d=new OpenFileDialog{Filter="scrcpy.exe|scrcpy.exe",CheckFileExists=true};if(d.ShowDialog(this)==true)folder.Text=Path.GetDirectoryName(d.FileName)!;return Task.CompletedTask;});
+        var bundled=Path.Combine(AppContext.BaseDirectory,"engine","scrcpy");
+        if(File.Exists(Path.Combine(bundled,"scrcpy.exe")) && File.Exists(Path.Combine(bundled,"adb.exe")))
+        {
+            folder.Text=bundled; folder.IsReadOnly=true;
+            panel.Children.Add(new TextBlock{Text="Built-in engine: Scrcpy 5.0.1",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,0,8)});
+        }
+        else
+        {
+            Label("Official scrcpy folder (development fallback)",folder);
+            Add("Browse for scrcpy.exe",()=>{var d=new OpenFileDialog{Filter="scrcpy.exe|scrcpy.exe",CheckFileExists=true};if(d.ShowDialog(this)==true)folder.Text=Path.GetDirectoryName(d.FileName)!;return Task.CompletedTask;});
+        }
         Label("Pairing address (IPv4:port from pairing dialog)",pairing); Label("Six-digit pairing code",code); Add("Pair with phone approval",Pair);
         Label("Connection address (IPv4:port from Wireless debugging page)",endpoint); Add("Connect to previously paired phone",Connect);
         Add("Show local ADB discovery",async()=>{var r=await Adb(new[]{"mdns","services"}); Write(r.Output);});
