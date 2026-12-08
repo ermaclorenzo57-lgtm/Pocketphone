@@ -29,10 +29,12 @@ public sealed class MainWindow : Window
     readonly TextBlock status = new(){Text="Idle — no active mirror",TextWrapping=TextWrapping.Wrap};
     readonly List<Button> actions = new();
     Process? mirror;
+    UsbRelay? relay;
+    readonly TextBlock relayStatus = new(){Text="PC internet sharing off",TextWrapping=TextWrapping.Wrap};
     bool busy;
     public MainWindow()
     {
-        Title="PocketPhone v0.2 | Phase 2 development"; Width=660; Height=760; MinWidth=480; MinHeight=480;
+        Title="PocketPhone v0.3 | Phase 2 development"; Width=660; Height=760; MinWidth=480; MinHeight=480;
         Background=new SolidColorBrush(Color.FromRgb(240,244,249));
         panel.Margin=new Thickness(24); Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         panel.Children.Add(new TextBlock{Text="PocketPhone",FontSize=30,FontWeight=FontWeights.Bold});
@@ -64,6 +66,11 @@ public sealed class MainWindow : Window
         Add("Check network route",()=>{if(Usb)throw new InvalidOperationException("Direct USB does not use a network route."); Write(Route(endpoint.Text.Trim()));return Task.CompletedTask;});
         Add("Show local ADB discovery",async()=>{var r=await Adb(new[]{"mdns","services"}); Write(r.Output);});
         Label("Authorized device (select explicitly)",devices); Add("Refresh connected devices",Refresh);
+        panel.Children.Add(new TextBlock{Text="PC internet → phone (experimental USB Relay)",FontWeight=FontWeights.Bold,Margin=new Thickness(0,12,0,4)});
+        panel.Children.Add(new TextBlock{Text="Direct USB only. Uses Android VPN with your approval; may replace your current VPN. IPv4 only. No automatic reconnect.",TextWrapping=TextWrapping.Wrap});
+        Add("Start PC internet sharing",StartRelay);
+        Add("Stop PC internet sharing",StopRelay);
+        panel.Children.Add(relayStatus);
         Label("Performance preset",preset); foreach(var s in new[]{"Battery saver","Balanced","Performance"})preset.Items.Add(s); preset.SelectedIndex=1;
         panel.Children.Add(top);panel.Children.Add(audio);panel.Children.Add(off);
         Add("Start visible mirror",Start);
@@ -72,7 +79,7 @@ public sealed class MainWindow : Window
         panel.Children.Add(status);
         log.IsReadOnly=true;log.Height=95;log.TextWrapping=TextWrapping.Wrap;log.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         Label("Session messages (pairing codes omitted)",log);
-        Closing+=(_,e)=>{if(busy){e.Cancel=true;return;} if(mirror is not null && !mirror.HasExited){e.Cancel=true;_ = CloseAfterStop();}};
+        Closing+=(_,e)=>{if(busy){e.Cancel=true;return;} if(relay is not null || (mirror is not null && !mirror.HasExited)){e.Cancel=true;_ = CloseAfterStop();}};
     }
     void Label(string text,Control c){panel.Children.Add(new TextBlock{Text=text,Margin=new Thickness(0,7,0,2)});c.Margin=new Thickness(0,0,0,3);c.MinHeight=25;panel.Children.Add(c);}
     void Add(string title,Func<Task> run,bool lockable=true)
@@ -188,9 +195,36 @@ public sealed class MainWindow : Window
     }
     async Task Disconnect()
     {
+        if(relay is not null)throw new InvalidOperationException("Stop internet sharing first.");
         var s=Selected();if(mirror is not null&&!mirror.HasExited)throw new InvalidOperationException("Stop the mirror first.");
         if(Usb)throw new InvalidOperationException("Direct USB: stop mirroring and unplug the cable; revoke USB debugging authorization on the phone if desired.");
         var r=await Adb(new[]{"disconnect",s});Write(r.Output);await Refresh();
     }
-    async Task CloseAfterStop(){await Stop();if(mirror is null||mirror.HasExited)Close();}
+    async Task StartRelay()
+    {
+        if(relay is not null)throw new InvalidOperationException("Stop the existing internet sharing session first.");
+        if(!Usb)throw new InvalidOperationException("Choose Direct USB first.");
+        string selected=Selected();
+        if(!(await Ready(2)).Contains(selected)||!Usb||!Equals(devices.SelectedItem,selected))throw new InvalidOperationException("Select your one authorized USB phone.");
+        if(MessageBox.Show(this,"Share this PC's internet with your selected phone? USB Relay is unsigned alpha software and installs its companion APK. Android VPN approval is required; existing VPN may disconnect. Only use a trusted PC. Continue?","PC internet sharing",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        transport.IsEnabled=false;devices.IsEnabled=false;
+        var current=new UsbRelay(selected,message=>Dispatcher.InvokeAsync(()=>relayStatus.Text=message));
+        relay=current;
+        try{await current.Start(Engine("adb.exe"));}
+        catch{relay=null;transport.IsEnabled=true;devices.IsEnabled=true;await current.DisposeAsync();throw;}
+    }
+    async Task StopRelay()
+    {
+        var current=relay;if(current is null)return;
+        try{await current.DisposeAsync();}
+        finally{relay=null;transport.IsEnabled=true;devices.IsEnabled=true;}
+    }
+    async Task CloseAfterStop()
+    {
+        busy=true;
+        try{await StopRelay();await Stop();}
+        catch(Exception ex){Write(ex.Message);return;}
+        finally{busy=false;}
+        if(relay is null&&(mirror is null||mirror.HasExited))Close();
+    }
 }

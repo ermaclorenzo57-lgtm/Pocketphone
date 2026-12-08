@@ -37,8 +37,28 @@ jobs:
           & (Join-Path $dest 'scrcpy.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'Scrcpy version smoke test failed' }
           Copy-Item THIRD_PARTY.md dist/
+      - name: Include pinned USB Relay alpha engine and corresponding source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'https://github.com/enesoglu/android-usb-reverse-tethering/releases/download/v0.4.0-alpha.1'
+          $zip = Join-Path $env:RUNNER_TEMP 'usb-relay.zip'
+          $unpack = Join-Path $env:RUNNER_TEMP 'pocketphone-relay'
+          Invoke-WebRequest "$root/USB-Relay-0.4.0-alpha.1-windows-x64-portable.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dfd0809474e01cd30b5d49fe87cd3964cd9f1f0e5cc2dd23876de9ae4700450b') { throw 'USB Relay archive checksum mismatch' }
+          Expand-Archive $zip $unpack -Force
+          $dest = Join-Path $PWD 'dist/engine/tether'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          foreach ($name in @('usb-relayd.exe','usb-transfer-lab.apk','assets.manifest.json','LICENSE.txt','THIRD_PARTY_NOTICES.md','third_party')) {
+            Copy-Item (Join-Path $unpack $name) $dest -Recurse -Force
+          }
+          if ((Get-FileHash (Join-Path $dest 'usb-relayd.exe')).Hash.ToLowerInvariant() -ne 'e6feef0b6f59d2c157ddff4e09b2c19a739136e2b8f37f3dd6e2cf1dd2046bcb') { throw 'Relay engine checksum mismatch' }
+          if ((Get-FileHash (Join-Path $dest 'usb-transfer-lab.apk')).Hash.ToLowerInvariant() -ne 'bcd66e77de4b80903b3ef790fba757621b46e454f8cc6dc7ab4c448607373192') { throw 'Relay APK checksum mismatch' }
+          $source = Join-Path $dest 'USB-Relay-0.4.0-alpha.1-source.zip'
+          Invoke-WebRequest "$root/USB-Relay-0.4.0-alpha.1-source.zip" -OutFile $source
+          if ((Get-FileHash $source).Hash.ToLowerInvariant() -ne 'afc28a275fba7782541db3b1dee6fd2976984a3f41c0a06f315e75d23432ad34') { throw 'Relay source checksum mismatch' }
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketPhone-v0.2-win-x64
+          name: PocketPhone-v0.3-win-x64
           path: dist/
           if-no-files-found: error
